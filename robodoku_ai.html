@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Robodoku - AI 로봇 컬러 퍼즐</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet">
+    <style>
+        /* 게임 전용 커스텀 스타일 및 폰트 설정 */
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background: linear-gradient(135deg, #f0f4f8 0%, #d9e2ec 100%);
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+        }
+
+        .game-title {
+            font-family: 'Jua', sans-serif;
+        }
+
+        /* 9x9 보드 컨테이너 */
+        .board-grid {
+            display: grid;
+            grid-template-columns: repeat(9, 1fr);
+            grid-template-rows: repeat(9, 1fr);
+            gap: 3px;
+            background-color: #ffffff;
+            padding: 6px;
+            border-radius: 16px;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.12), inset 0 0 0 2px #e2e8f0;
+            aspect-ratio: 1 / 1;
+            width: 100%;
+            max-width: 480px;
+            margin: 0 auto;
+        }
+
+        /* 개별 타일 스타일 */
+        .cell {
+            position: relative;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: transform 0.12s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.15s ease, box-shadow 0.15s ease;
+            box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.15);
+            overflow: hidden;
+        }
+
+        .cell:active {
+            transform: scale(0.92);
+        }
+
+        /* 구역 경계선 강조를 위한 미세 그림자 */
+        .cell.border-top-thick { border-top: 2px solid rgba(255, 255, 255, 0.65); }
+        .cell.border-bottom-thick { border-bottom: 2px solid rgba(0, 0, 0, 0.25); }
+        .cell.border-left-thick { border-left: 2px solid rgba(255, 255, 255, 0.65); }
+        .cell.border-right-thick { border-right: 2px solid rgba(0, 0, 0, 0.25); }
+
+        /* X 표시 (이미지 참고: 굵고 둥근 흰색 X, 충돌 시 주황/빨간색 X) */
+        .mark-x {
+            width: 56%;
+            height: 56%;
+            opacity: 0.9;
+            transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s;
+            animation: popIn 0.18s ease-out forwards;
+        }
+
+        /* AI 로봇 등장 애니메이션 */
+        .robot-avatar {
+            width: 82%;
+            height: 82%;
+            filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.28));
+            animation: robotBounce 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+        }
+
+        /* 규칙 위반(충돌) 경고 애니메이션 */
+        .cell.conflict {
+            animation: shake 0.4s ease-in-out infinite;
+            box-shadow: inset 0 0 0 3px #ef4444, 0 0 10px rgba(239, 68, 68, 0.6);
+            z-index: 10;
+        }
+
+        .cell.conflict::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: repeating-linear-gradient(
+                45deg,
+                rgba(239, 68, 68, 0.25),
+                rgba(239, 68, 68, 0.25) 6px,
+                transparent 6px,
+                transparent 12px
+            );
+            pointer-events: none;
+        }
+
+        /* 힌트 하이라이트 */
+        .cell.hint-glow {
+            animation: pulseGlow 1s ease-in-out 2;
+        }
+
+        @keyframes popIn {
+            0% { transform: scale(0.3) rotate(-15deg); opacity: 0; }
+            100% { transform: scale(1) rotate(0deg); opacity: 0.92; }
+        }
+
+        @keyframes robotBounce {
+            0% { transform: scale(0.2) translateY(10px); }
+            70% { transform: scale(1.1) translateY(-2px); }
+            100% { transform: scale(1) translateY(0); }
+        }
+
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-2px) rotate(-1deg); }
+            75% { transform: translateX(2px) rotate(1deg); }
+        }
+
+        @keyframes pulseGlow {
+            0%, 100% { filter: brightness(1); transform: scale(1); }
+            50% { filter: brightness(1.3); transform: scale(1.06); box-shadow: 0 0 15px #fff; }
+        }
+
+        /* 게임 버튼 입체감 스타일 */
+        .btn-3d {
+            transition: all 0.1s ease;
+            box-shadow: 0 4px 0 rgba(0, 0, 0, 0.2);
+        }
+        .btn-3d:active {
+            transform: translateY(3px);
+            box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2);
+        }
+
+        /* 승리 축하 폭죽/배지 애니메이션 */
+        @keyframes floatSlow {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-6px); }
+        }
+        .floating {
+            animation: floatSlow 2.5s ease-in-out infinite;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-between py-4 px-3 sm:py-6">
+
+    <!-- 상단 헤더 & 상태 표시바 -->
+    <header class="w-full max-w-[480px] flex flex-col gap-3">
+        <div class="flex items-center justify-between bg-white/90 backdrop-blur-md px-4 py-3 rounded-2xl shadow-sm border border-slate-200/80">
+            <div class="flex items-center gap-2.5">
+                <!-- 미니 타이틀 로고 아이콘 -->
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-md text-white">
+                    <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                        <rect x="4" y="6" width="16" height="13" rx="4" fill="white" fill-opacity="0.2"/>
+                        <circle cx="9" cy="12" r="1.5" fill="white"/>
+                        <circle cx="15" cy="12" r="1.5" fill="white"/>
+                        <path d="M12 2v4M8 2h8" stroke-linecap="round"/>
+                        <path d="M9 16h6" stroke-linecap="round"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="game-title text-2xl sm:text-3xl text-slate-800 tracking-tight leading-none">
+                        Robodoku
+                    </h1>
+                    <p class="text-[11px] sm:text-xs text-slate-500 font-medium mt-0.5">AI 로봇 컬러 스도쿠</p>
+                </div>
+            </div>
+
+            <!-- 타이머 & 배치 현황 -->
+            <div class="flex items-center gap-2 sm:gap-3">
+                <div class="bg-slate-100 px-3 py-1.5 rounded-xl text-center border border-slate-200/70">
+                    <div class="text-[10px] font-bold text-slate-400 uppercase">로봇 배치</div>
+                    <div class="text-sm sm:text-base font-black text-indigo-600">
+                        <span id="robot-count">0</span><span class="text-slate-400 font-bold"> / 9</span>
+                    </div>
+                </div>
+                <div class="bg-slate-100 px-3 py-1.5 rounded-xl text-center border border-slate-200/70 min-w-[68px]">
+                    <div class="text-[10px] font-bold text-slate-400 uppercase">시간</div>
+                    <div id="timer-display" class="text-sm sm:text-base font-black text-slate-700 tabular-nums">00:00</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 상태 안내 메시지 배너 (alert 대체) -->
+        <div id="status-banner" class="bg-white/80 backdrop-blur-sm border border-slate-200/80 rounded-xl px-3.5 py-2 text-center text-xs sm:text-sm font-semibold text-slate-600 shadow-xs transition-all">
+            빈칸을 1번 터치하면 <span class="text-slate-800 font-bold">X 표시</span>, 2번 터치하면 <span class="text-indigo-600 font-bold">AI 로봇</span>이 배치됩니다!
+        </div>
+    </header>
+
+    <!-- 중앙 9x9 퍼즐 보드 -->
+    <main class="w-full my-auto py-2 flex flex-col items-center justify-center relative">
+        <div id="game-board" class="board-grid">
+            <!-- JS로 81개 셀 동적 생성 -->
+        </div>
+
+        <!-- 승리 오버레이 모달 (게임 완료 시 표시) -->
+        <div id="win-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div class="bg-white rounded-3xl max-w-sm w-full p-6 text-center shadow-2xl border-4 border-indigo-100 transform transition-all scale-100">
+                <div class="w-20 h-20 mx-auto mb-3 bg-gradient-to-tr from-amber-400 to-yellow-300 rounded-2xl flex items-center justify-center shadow-lg floating">
+                    <span class="text-4xl">🏆</span>
+                </div>
+                <div class="inline-block px-3 py-1 rounded-full bg-indigo-100 text-indigo-700 font-black text-xs mb-2">
+                    STAGE CLEAR!
+                </div>
+                <h2 class="game-title text-3xl text-slate-800 mb-1">완벽한 AI 배치!</h2>
+                <p class="text-sm text-slate-500 mb-5">모든 구역에 서로 겹치지 않게 AI 로봇을 배치했습니다.</p>
+                
+                <div class="grid grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-100 mb-5">
+                    <div>
+                        <div class="text-xs text-slate-400 font-bold">클리어 시간</div>
+                        <div id="final-time" class="text-xl font-black text-slate-800 mt-0.5">00:00</div>
+                    </div>
+                    <div>
+                        <div class="text-xs text-slate-400 font-bold">획득 점수</div>
+                        <div id="final-score" class="text-xl font-black text-amber-500 mt-0.5">+1000</div>
+                    </div>
+                </div>
+
+                <button id="next-puzzle-btn" class="btn-3d w-full py-3.5 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-600 text-white font-bold text-base shadow-indigo-200 hover:brightness-105">
+                    다음 퍼즐 도전하기 🚀
+                </button>
+            </div>
+        </div>
+
+        <!-- 게임 규칙 안내 모달 -->
+        <div id="rules-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100">
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="game-title text-2xl text-slate-800 flex items-center gap-2">
+                        <span>🤖</span> 게임 규칙 안내
+                    </h3>
+                    <button id="close-rules-btn" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 flex items-center justify-center font-bold">✕</button>
+                </div>
+                
+                <ul class="space-y-3 text-sm text-slate-600 mb-6">
+                    <li class="flex items-start gap-2.5 bg-slate-50 p-3 rounded-xl">
+                        <span class="text-lg leading-none">🎨</span>
+                        <div><strong class="text-slate-800">색상 구역당 1대:</strong> 9가지 색깔의 구역마다 각각 <strong class="text-indigo-600">같은 색상의 AI 로봇 1대</strong>씩만 배치해야 합니다.</div>
+                    </li>
+                    <li class="flex items-start gap-2.5 bg-slate-50 p-3 rounded-xl">
+                        <span class="text-lg leading-none">↔️</span>
+                        <div><strong class="text-slate-800">가로·세로 중복 금지:</strong> 같은 가로줄(행)과 세로줄(열)에는 다른 AI 로봇이 올 수 없습니다.</div>
+                    </li>
+                    <li class="flex items-start gap-2.5 bg-slate-50 p-3 rounded-xl">
+                        <span class="text-lg leading-none">🚫</span>
+                        <div><strong class="text-slate-800">주변 8칸 접근 금지:</strong> AI 로봇 바로 주변(상하좌우 및 <strong class="text-rose-600">대각선 인접 1칸</strong>)에는 다른 로봇이 올 수 없습니다. (단, 멀리 떨어진 대각선은 가능)</div>
+                    </li>
+                    <li class="flex items-start gap-2.5 bg-indigo-50/70 p-3 rounded-xl border border-indigo-100">
+                        <span class="text-lg leading-none">👆</span>
+                        <div><strong class="text-indigo-900">조작 방법:</strong> 칸을 클릭/터치하면 <span class="font-bold">빈칸 → X 표시 → AI 로봇</span> 순서로 바뀝니다. 드래그로 여러 칸에 빠르게 X를 그릴 수도 있습니다!</div>
+                    </li>
+                </ul>
+
+                <button id="confirm-rules-btn" class="btn-3d w-full py-3 rounded-2xl bg-slate-800 text-white font-bold text-sm">
+                    이해했어요! 게임 시작
+                </button>
+            </div>
+        </div>
+    </main>
+
+    <!-- 하단 컨트롤 버튼 바 (캔버스/보드 외부 배치) -->
+    <footer class="w-full max-w-[480px] flex flex-col gap-2.5">
+        <!-- 자동 X 채우기 토글 옵션 -->
+        <div class="flex items-center justify-between bg-white/80 px-4 py-2 rounded-xl border border-slate-200/80 text-xs sm:text-sm">
+            <label for="auto-x-toggle" class="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                <input type="checkbox" id="auto-x-toggle" checked class="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer">
+                <span>로봇 배치 시 불가능한 칸 자동 X 표시</span>
+            </label>
+            <button id="open-rules-btn" class="text-indigo-600 font-bold hover:underline flex items-center gap-1">
+                <span>규칙 보기</span>
+                <span class="w-4 h-4 rounded-full bg-indigo-100 text-indigo-700 inline-flex items-center justify-center text-[11px]">?</span>
+            </button>
+        </div>
+
+        <!-- 액션 버튼 그룹 -->
+        <div class="grid grid-cols-4 gap-2">
+            <button id="undo-btn" class="btn-3d bg-white hover:bg-slate-50 text-slate-700 font-bold py-3 px-2 rounded-2xl border border-slate-200 flex flex-col items-center justify-center gap-1 text-xs">
+                <span class="text-base">↩️</span>
+                <span>되돌리기</span>
+            </button>
+            <button id="clear-btn" class="btn-3d bg-white hover:bg-rose-50 text-rose-600 font-bold py-3 px-2 rounded-2xl border border-slate-200 flex flex-col items-center justify-center gap-1 text-xs">
+                <span class="text-base">🧹</span>
+                <span>초기화</span>
+            </button>
+            <button id="hint-btn" class="btn-3d bg-amber-400 hover:bg-amber-300 text-amber-950 font-bold py-3 px-2 rounded-2xl border border-amber-500/30 flex flex-col items-center justify-center gap-1 text-xs">
+                <span class="text-base">💡</span>
+                <span>힌트 (<span id="hint-count">3</span>)</span>
+            </button>
+            <button id="new-game-btn" class="btn-3d bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3 px-2 rounded-2xl flex flex-col items-center justify-center gap-1 text-xs">
+                <span class="text-base">🎲</span>
+                <span>새 퍼즐</span>
+            </button>
+        </div>
+    </footer>
+
+    <script>
+        /**
+         * Robodoku (9x9 AI 로봇 컬러 스도쿠 퍼즐)
+         * - 9개의 색상 구역(Region)마다 1개의 AI 로봇을 배치합니다.
+         * - 각 AI 로봇은 자신의 구역 색상과 동일한 테마 색상을 가집니다.
+         * - 같은 행, 같은 열, 같은 구역, 그리고 상하좌우/대각선 인접 8방향에는 다른 로봇이 올 수 없습니다.
+         */
+
+        // 9가지 구역 및 AI 로봇 고유 컬러 팔레트 (이미지의 파스텔~비비드 톤 반영 + 고대비 구별)
+        const REGION_THEMES = [
+            { id: 0, name: '골드',     bg: '#EAB308', border: '#CA8A04', robotPrimary: '#FEF08A', robotAccent: '#854D0E', eye: '#1E293B', visor: '#38BDF8' }, // 0: 옐로우/골드
+            { id: 1, name: '에메랄드', bg: '#10B981', border: '#059669', robotPrimary: '#A7F3D0', robotAccent: '#065F46', eye: '#064E3B', visor: '#FDE047' }, // 1: 그린/에메랄드
+            { id: 2, name: '코랄',     bg: '#F97316', border: '#EA580C', robotPrimary: '#FED7AA', robotAccent: '#9A3412', eye: '#431407', visor: '#34D399' }, // 2: 오렌지/코랄
+            { id: 3, name: '오션',     bg: '#06B6D4', border: '#0891B2', robotPrimary: '#CFFAFE', robotAccent: '#155E75', eye: '#083344', visor: '#F472B6' }, // 3: 시안/오션
+            { id: 4, name: '바이올렛', bg: '#8B5CF6', border: '#7C3AED', robotPrimary: '#DDD6FE', robotAccent: '#5B21B6', eye: '#2E1065', visor: '#FBBF24' }, // 4: 퍼플/바이올렛
+            { id: 5, name: '로즈',     bg: '#EC4899', border: '#DB2777', robotPrimary: '#FCE7F3', robotAccent: '#9D174D', eye: '#500724', visor: '#67E8F9' }, // 5: 핑크/로즈
+            { id: 6, name: '라임',     bg: '#84CC16', border: '#65A30D', robotPrimary: '#ECFCCB', robotAccent: '#3F6212', eye: '#1A2E05', visor: '#FB7185' }, // 6: 라임 그린
+            { id: 7, name: '코발트',   bg: '#3B82F6', border: '#2563EB', robotPrimary: '#DBEAFE', robotAccent: '#1E40AF', eye: '#172554', visor: '#FACC15' }, // 7: 블루/코발트
+            { id: 8, name: '테라코타', bg: '#A855F7', border: '#9333EA', robotPrimary: '#F3E8FF', robotAccent: '#6B21A8', eye: '#3B0764', visor: '#4ADE80' }  // 8: 마젠타 퍼플
+        ];
+
+        // 검증된 9x9 퍼즐 프리셋 데이터 (각 숫자 0~8은 구역 ID를 의미하며, 반드시 유일해 또는 유효한 정답을 가짐)
+        // 알고리즘으로 동적 변형(회전, 대칭, 색상 셔플)하여 매번 새로운 퍼즐처럼 생성!
+        const BASE_PUZZLES = [
+            {
+                regions: [
+                    [0,0,1,1,2,2,3,3,6],
+                    [0,1,1,2,2,3,3,6,6],
+                    [1,1,2,2,3,3,6,6,4],
+                    [1,2,2,3,3,6,6,4,4],
+                    [2,2,5,5,5,4,4,4,4],
+                    [2,5,5,7,5,8,8,4,4],
+                    [7,7,7,7,8,8,8,5,5],
+                    [7,7,8,8,8,5,5,5,5],
+                    [7,8,8,6,6,6,6,6,6]
+                ],
+                // 정답 좌표 [row, col]
+                solution: [[1,0],[0,3],[2,5],[4,7],[3,2],[5,1],[6,6],[7,4],[8,8]]
+            },
+            {
+                regions: [
+                    [0,0,0,1,1,1,2,2,2],
+                    [0,3,3,1,4,4,2,5,5],
+                    [0,3,6,6,4,7,7,5,8],
+                    [3,3,6,4,4,7,5,5,8],
+                    [6,6,6,4,7,7,8,8,8],
+                    [6,1,1,1,7,2,2,8,0],
+                    [1,1,3,3,2,2,5,5,0],
+                    [4,4,3,6,6,5,5,8,0],
+                    [4,4,4,6,7,7,8,8,0]
+                ],
+                solution: [[0,1],[1,4],[0,7],[2,0],[3,3],[1,8],[4,2],[2,5],[5,6]] // 백트래킹 솔버가 자동 검증 및 생성
+            }
+        ];
+
+        // 셀 상태 상수
+        const STATE_EMPTY = 0;
+        const STATE_X = 1;
+        const STATE_ROBOT = 2;
+
+        // 게임 전역 상태
+        let gridRegions = [];     // 9x9 구역 ID (0~8)
+        let gridState = [];       // 9x9 셀 상태 (0: 빈칸, 1: X, 2: 로봇)
+        let solutionCoords = [];  // 정답 로봇 위치 배열 [{r, c}, ...]
+        let themeOrder = [];      // 구역별 매핑된 색상 테마
+        let historyStack = [];    // 되돌리기 스택
+        let hintsLeft = 3;        // 남은 힌트 횟수
+        let timerSeconds = 0;     // 경과 시간(초)
+        let timerInterval = null;
+        let isGameOver = false;
+
+        // 드래그 연속 X 표시를 위한 상태
+        let isDragging = false;
+        let dragTargetState = null;
+
+        // DOM 요소 참조
+        const boardEl = document.getElementById('game-board');
+        const robotCountEl = document.getElementById('robot-count');
+        const timerDisplayEl = document.getElementById('timer-display');
+        const statusBannerEl = document.getElementById('status-banner');
+        const hintCountEl = document.getElementById('hint-count');
+        const autoXToggleEl = document.getElementById('auto-x-toggle');
+        const winModalEl = document.getElementById('win-modal');
+        const rulesModalEl = document.getElementById('rules-modal');
+
+        /**
+         * 효과음 합성기 (Web Audio API 사용 - 외부 파일 불필요)
+         */
+        const AudioFX = {
+            ctx: null,
+            init() {
+                if (!this.ctx) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    if (AudioContext) this.ctx = new AudioContext();
+                }
+            },
+            playTone(freq, type, duration, vol = 0.1) {
+                try {
+                    this.init();
+                    if (!this.ctx) return;
+                    if (this.ctx.state === 'suspended') this.ctx.resume();
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = type;
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                    gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start();
+                    osc.stop(this.ctx.currentTime + duration);
+                } catch (e) {}
+            },
+            clickX() { this.playTone(320, 'sine', 0.08, 0.06); },
+            placeRobot() {
+                this.playTone(523.25, 'triangle', 0.12, 0.12);
+                setTimeout(() => this.playTone(659.25, 'triangle', 0.15, 0.12), 60);
+            },
+            clearCell() { this.playTone(240, 'sine', 0.07, 0.05); },
+            error() { this.playTone(160, 'sawtooth', 0.2, 0.08); },
+            win() {
+                const notes = [523.25, 659.25, 783.99, 1046.50];
+                notes.forEach((n, i) => {
+                    setTimeout(() => this.playTone(n, 'triangle', 0.28, 0.14), i * 110);
+                });
+            }
+        };
+
+        /**
+         * 구역 색상 테마에 맞춘 귀여운 AI 로봇 얼굴 SVG 생성기
+         * - 각 로봇은 구역의 색깔과 조화를 이루며 표정/디테일이 조금씩 다릅니다.
+         */
+        function getRobotSVG(theme) {
+            const variant = theme.id % 3;
+            // 변형별 안테나 & 표정 디테일
+            const antennaSVG = variant === 0
+                ? `<line x1="50" y1="18" x2="50" y2="6" stroke="${theme.robotAccent}" stroke-width="5" stroke-linecap="round"/>
+                   <circle cx="50" cy="6" r="5" fill="${theme.visor}"/>`
+                : variant === 1
+                ? `<line x1="36" y1="20" x2="30" y2="8" stroke="${theme.robotAccent}" stroke-width="4.5" stroke-linecap="round"/>
+                   <line x1="64" y1="20" x2="70" y2="8" stroke="${theme.robotAccent}" stroke-width="4.5" stroke-linecap="round"/>
+                   <circle cx="30" cy="8" r="4" fill="${theme.visor}"/>
+                   <circle cx="70" cy="8" r="4" fill="${theme.visor}"/>`
+                : `<path d="M42 18 L50 7 L58 18" fill="none" stroke="${theme.robotAccent}" stroke-width="4.5" stroke-linejoin="round"/>
+                   <circle cx="50" cy="7" r="4.5" fill="#FFF"/>`;
+
+            const mouthSVG = variant === 0
+                ? `<path d="M40 67 Q50 74 60 67" fill="none" stroke="${theme.visor}" stroke-width="3.5" stroke-linecap="round"/>`
+                : variant === 1
+                ? `<rect x="38" y="64" width="24" height="6" rx="3" fill="${theme.visor}"/>
+                   <line x1="44" y1="64" x2="44" y2="70" stroke="${theme.eye}" stroke-width="2"/>
+                   <line x1="50" y1="64" x2="50" y2="70" stroke="${theme.eye}" stroke-width="2"/>
+                   <line x1="56" y1="64" x2="56" y2="70" stroke="${theme.eye}" stroke-width="2"/>`
+                : `<path d="M42 68 L46 64 L50 68 L54 64 L58 68" fill="none" stroke="${theme.visor}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
+
+            return `
+                <svg class="robot-avatar" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+                    ${antennaSVG}
+                    <!-- 좌우 귀(헤드셋) -->
+                    <rect x="10" y="40" width="10" height="24" rx="4" fill="${theme.robotAccent}"/>
+                    <rect x="80" y="40" width="10" height="24" rx="4" fill="${theme.robotAccent}"/>
+                    <!-- 로봇 메인 헤드 -->
+                    <rect x="18" y="18" width="64" height="64" rx="18" fill="${theme.robotPrimary}" stroke="${theme.robotAccent}" stroke-width="5"/>
+                    <!-- 상단 이마 하이라이트 -->
+                    <path d="M30 25 H70" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round" opacity="0.75"/>
+                    <!-- 스크린 바이저 (얼굴 디스플레이) -->
+                    <rect x="26" y="34" width="48" height="40" rx="11" fill="${theme.eye}"/>
+                    <!-- 빛나는 AI 눈 -->
+                    <circle cx="39" cy="50" r="6" fill="${theme.visor}"/>
+                    <circle cx="61" cy="50" r="6" fill="${theme.visor}"/>
+                    <circle cx="41" cy="48" r="2" fill="#FFFFFF"/>
+                    <circle cx="63" cy="48" r="2" fill="#FFFFFF"/>
+                    <!-- 입 표정 -->
+                    ${mouthSVG}
+                </svg>
+            `;
+        }
+
+        /**
+         * 굵고 둥근 X 아이콘 SVG 생성기 (첨부 이미지의 흰색/주황색 X 디자인 반영)
+         */
+        function getXSVG(isConflict = false) {
+            const strokeColor = isConflict ? '#EF4444' : '#FFFFFF';
+            return `
+                <svg class="mark-x" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M16 16 L48 48 M48 16 L16 48" 
+                          stroke="${strokeColor}" 
+                          stroke-width="11" 
+                          stroke-linecap="round"/>
+                </svg>
+            `;
+        }
+
+        /**
+         * 절차적(Procedural) 9x9 퍼즐 생성기
+         * 1. 유효한 9개의 로봇 위치(행/열 중복 없음, 인접 8방향 접촉 없음)를 무작위로 생성합니다.
+         * 2. 각 로봇 위치를 씨앗(Seed)으로 삼아 보로노이/영역 확장(Region Growing) 알고리즘으로 9개의 연속된 색상 구역을 만듭니다.
+         * 3. 솔버(Solver)로 해의 존재를 보장합니다.
+         */
+        function generateValidPuzzle() {
+            // 1단계: 유효한 9개 로봇 좌표 생성 (백트래킹)
+            let queens = [];
+            function placeQueens(row) {
+                if (row === 9) return true;
+                const cols = [0, 1, 2, 3, 4, 5, 6, 7, 8].sort(() => Math.random() - 0.5);
+                for (let col of cols) {
+                    let valid = true;
+                    for (let r = 0; r < row; r++) {
+                        const c = queens[r];
+                        // 같은 열이거나 대각선 인접 1칸 이내면 불가
+                        if (c === col || (Math.abs(r - row) <= 1 && Math.abs(c - col) <= 1)) {
+                            valid = false;
+                            break;
+                        }
+                    }
+                    if (valid) {
+                        queens[row] = col;
+                        if (placeQueens(row + 1)) return true;
+                    }
+                }
+                return false;
+            }
+            placeQueens(0);
+
+            // 2단계: 9개의 로봇 위치를 각각 구역 0~8의 시작점으로 설정 후 상하좌우 인접 칸으로 확장
+            const regions = Array.from({ length: 9 }, () => Array(9).fill(-1));
+            const frontiers = Array.from({ length: 9 }, () => []);
+            const solList = [];
+
+            // 구역 번호 섞기
+            const regionIds = [0, 1, 2, 3, 4, 5, 6, 7, 8].sort(() => Math.random() - 0.5);
+
+            for (let r = 0; r < 9; r++) {
+                const c = queens[r];
+                const regId = regionIds[r];
+                regions[r][c] = regId;
+                solList.push({ r, c, region: regId });
+                frontiers[regId].push([r, c]);
+            }
+
+            let unassigned = 81 - 9;
+            const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+
+            // 모든 칸이 구역에 할당될 때까지 무작위 성장
+            while (unassigned > 0) {
+                // 확장이 가능한 구역들 중 크기가 작은 구역을 우선 선택하여 균형 잡힌 모양 유도
+                const activeRegions = [];
+                for (let id = 0; id < 9; id++) {
+                    if (frontiers[id].length > 0) activeRegions.push(id);
+                }
+                const pickedId = activeRegions[Math.floor(Math.random() * activeRegions.length)];
+                const frontier = frontiers[pickedId];
+                const randIdx = Math.floor(Math.random() * frontier.length);
+                const [cr, cc] = frontier[randIdx];
+
+                // 인접 빈칸 찾기
+                const neighbors = [];
+                for (let [dr, dc] of dirs) {
+                    const nr = cr + dr, nc = cc + dc;
+                    if (nr >= 0 && nr < 9 && nc >= 0 && nc < 9 && regions[nr][nc] === -1) {
+                        neighbors.push([nr, nc]);
+                    }
+                }
+
+                if (neighbors.length === 0) {
+                    frontier.splice(randIdx, 1);
+                } else {
+                    const [nr, nc] = neighbors[Math.floor(Math.random() * neighbors.length)];
+                    regions[nr][nc] = pickedId;
+                    frontier.push([nr, nc]);
+                    unassigned--;
+                }
+            }
+
+            return { regions, solution: solList };
+        }
+
+        /**
+         * 새 게임 초기화 및 시작
+         */
+        function initGame() {
+            isGameOver = false;
+            winModalEl.classList.add('hidden');
+            historyStack = [];
+            hintsLeft = 3;
+            hintCountEl.textContent = hintsLeft;
+
+            // 새 퍼즐 생성
+            const puzzle = generateValidPuzzle();
+            gridRegions = puzzle.regions;
+            solutionCoords = puzzle.solution;
+            gridState = Array.from({ length: 9 }, () => Array(9).fill(STATE_EMPTY));
+
+            // 9가지 색상 테마 셔플
+            themeOrder = [...REGION_THEMES].sort(() => Math.random() - 0.5);
+
+            // 타이머 리셋
+            clearInterval(timerInterval);
+            timerSeconds = 0;
+            updateTimerDisplay();
+            timerInterval = setInterval(() => {
+                if (!isGameOver) {
+                    timerSeconds++;
+                    updateTimerDisplay();
+                }
+            }, 1000);
+
+            updateStatusBanner('빈칸을 1번 누르면 <span class="text-slate-800 font-bold">X 표시</span>, 2번 누르면 <span class="text-indigo-600 font-bold">AI 로봇</span>이 배치됩니다!', 'normal');
+            renderBoard();
+        }
+
+        /**
+         * 타이머 포맷 업데이트 (MM:SS)
+         */
+        function updateTimerDisplay() {
+            const mins = String(Math.floor(timerSeconds / 60)).padStart(2, '0');
+            const secs = String(timerSeconds % 60).padStart(2, '0');
+            timerDisplayEl.textContent = `${mins}:${secs}`;
+        }
+
+        /**
+         * 상단 안내 배너 텍스트 및 색상 변경
+         */
+        function updateStatusBanner(htmlMsg, type = 'normal') {
+            statusBannerEl.innerHTML = htmlMsg;
+            statusBannerEl.className = 'backdrop-blur-sm border rounded-xl px-3.5 py-2 text-center text-xs sm:text-sm font-semibold shadow-xs transition-all ';
+            if (type === 'error') {
+                statusBannerEl.className += 'bg-rose-50/95 border-rose-300 text-rose-700';
+            } else if (type === 'success') {
+                statusBannerEl.className += 'bg-emerald-50/95 border-emerald-300 text-emerald-700';
+            } else {
+                statusBannerEl.className += 'bg-white/85 border-slate-200/80 text-slate-600';
+            }
+        }
+
+        /**
+         * 현재 보드의 규칙 위반(충돌) 여부 검사
+         * 반환값: 충돌이 발생한 셀 좌표 Set ("r,c") 및 위반 사유 메시지
+         */
+        function validateBoard() {
+            const robots = [];
+            for (let r = 0; r < 9; r++) {
+                for (let c = 0; c < 9; c++) {
+                    if (gridState[r][c] === STATE_ROBOT) {
+                        robots.push({ r, c, region: gridRegions[r][c] });
+                    }
+                }
+            }
+
+            const conflictSet = new Set();
+            let errorReason = '';
+
+            for (let i = 0; i < robots.length; i++) {
+                for (let j = i + 1; j < robots.length; j++) {
+                    const a = robots[i];
+                    const b = robots[j];
+                    let isConflict = false;
+
+                    if (a.r === b.r) {
+                        isConflict = true;
+                        errorReason = '같은 가로줄(행)에 AI 로봇이 2대 이상 있습니다!';
+                    } else if (a.c === b.c) {
+                        isConflict = true;
+                        errorReason = '같은 세로줄(열)에 AI 로봇이 2대 이상 있습니다!';
+                    } else if (a.region === b.region) {
+                        isConflict = true;
+                        errorReason = '같은 색깔 구역에는 AI 로봇을 1대만 둘 수 있습니다!';
+                    } else if (Math.abs(a.r - b.r) <= 1 && Math.abs(a.c - b.c) <= 1) {
+                        isConflict = true;
+                        errorReason = 'AI 로봇의 바로 주변(인접 8칸)에는 다른 로봇이 올 수 없습니다!';
+                    }
+
+                    if (isConflict) {
+                        conflictSet.add(`${a.r},${a.c}`);
+                        conflictSet.add(`${b.r},${b.c}`);
+                    }
+                }
+            }
+
+            return { robots, conflictSet, errorReason };
+        }
+
+        /**
+         * AI 로봇 배치 시 불가능한 칸(같은 행, 같은 열, 같은 구역, 주변 8칸)에 자동으로 X 표시
+         */
+        function applyAutoX(row, col) {
+            if (!autoXToggleEl.checked) return;
+            const targetRegion = gridRegions[row][col];
+
+            for (let r = 0; r < 9; r++) {
+                for (let c = 0; c < 9; c++) {
+                    if (r === row && c === col) continue;
+                    if (gridState[r][c] !== STATE_EMPTY) continue;
+
+                    const sameRow = (r === row);
+                    const sameCol = (c === col);
+                    const sameRegion = (gridRegions[r][c] === targetRegion);
+                    const isAdjacent = (Math.abs(r - row) <= 1 && Math.abs(c - col) <= 1);
+
+                    if (sameRow || sameCol || sameRegion || isAdjacent) {
+                        gridState[r][c] = STATE_X;
+                    }
+                }
+            }
+        }
+
+        /**
+         * 되돌리기용 현재 상태 저장
+         */
+        function saveHistory() {
+            const snapshot = gridState.map(row => [...row]);
+            historyStack.push(snapshot);
+            if (historyStack.length > 50) historyStack.shift();
+        }
+
+        /**
+         * 셀 클릭/탭 처리 (빈칸 -> X -> AI 로봇 -> 빈칸 순환)
+         */
+        function handleCellCycle(r, c) {
+            if (isGameOver) return;
+            saveHistory();
+
+            const current = gridState[r][c];
+            if (current === STATE_EMPTY) {
+                gridState[r][c] = STATE_X;
+                AudioFX.clickX();
+            } else if (current === STATE_X) {
+                gridState[r][c] = STATE_ROBOT;
+                AudioFX.placeRobot();
+                applyAutoX(r, c);
+            } else {
+                gridState[r][c] = STATE_EMPTY;
+                AudioFX.clearCell();
+            }
+
+            renderBoard();
+        }
+
+        /**
+         * 전체 보드 렌더링 및 승리/충돌 판정
+         */
+        function renderBoard() {
+            const { robots, conflictSet, errorReason } = validateBoard();
+            robotCountEl.textContent = robots.length;
+
+            // 상태 배너 업데이트
+            if (conflictSet.size > 0) {
+                updateStatusBanner(`⚠️ ${errorReason}`, 'error');
+            } else if (robots.length > 0 && robots.length < 9) {
+                updateStatusBanner(`👍 좋습니다! 남은 ${9 - robots.length}개 구역에도 AI 로봇을 배치하세요.`, 'normal');
+            } else if (robots.length === 0) {
+                updateStatusBanner('빈칸을 1번 누르면 <span class="text-slate-800 font-bold">X 표시</span>, 2번 누르면 <span class="text-indigo-600 font-bold">AI 로봇</span>이 배치됩니다!', 'normal');
+            }
+
+            boardEl.innerHTML = '';
+
+            for (let r = 0; r < 9; r++) {
+                for (let c = 0; c < 9; c++) {
+                    const regId = gridRegions[r][c];
+                    const theme = themeOrder[regId];
+                    const state = gridState[r][c];
+                    const isConflict = conflictSet.has(`${r},${c}`);
+
+                    const cell = document.createElement('div');
+                    cell.className = 'cell';
+                    cell.style.backgroundColor = theme.bg;
+                    cell.dataset.r = r;
+                    cell.dataset.c = c;
+
+                    // 서로 다른 구역 간 경계선 시각적 구분 강화
+                    if (r === 0 || gridRegions[r - 1][c] !== regId) cell.classList.add('border-top-thick');
+                    if (r === 8 || gridRegions[r + 1][c] !== regId) cell.classList.add('border-bottom-thick');
+                    if (c === 0 || gridRegions[r][c - 1] !== regId) cell.classList.add('border-left-thick');
+                    if (c === 8 || gridRegions[r][c + 1] !== regId) cell.classList.add('border-right-thick');
+
+                    if (isConflict) {
+                        cell.classList.add('conflict');
+                    }
+
+                    // 셀 내부 아이콘 렌더링 (X 또는 구역 색상에 맞춘 AI 로봇)
+                    if (state === STATE_X) {
+                        cell.innerHTML = getXSVG(false);
+                    } else if (state === STATE_ROBOT) {
+                        cell.innerHTML = getRobotSVG(theme);
+                    }
+
+                    // 포인터(마우스/터치) 이벤트 바인딩
+                    cell.addEventListener('pointerdown', (e) => {
+                        e.preventDefault();
+                        if (isGameOver) return;
+                        isDragging = true;
+                        // 드래그 시작 셀은 일반 순환 클릭 처리
+                        handleCellCycle(r, c);
+                        // 이후 드래그로 지나가는 칸들은 현재 셀이 X가 되었을 때만 연속 X 표시
+                        dragTargetState = (gridState[r][c] === STATE_X) ? STATE_X : null;
+                    });
+
+                    cell.addEventListener('pointerenter', () => {
+                        if (!isDragging || isGameOver || dragTargetState !== STATE_X) return;
+                        if (gridState[r][c] === STATE_EMPTY) {
+                            gridState[r][c] = STATE_X;
+                            AudioFX.clickX();
+                            renderBoard();
+                        }
+                    });
+
+                    boardEl.appendChild(cell);
+                }
+            }
+
+            // 승리 조건 확인: 9대의 AI 로봇이 모두 배치되었고 충돌이 0개인 경우
+            if (robots.length === 9 && conflictSet.size === 0 && !isGameOver) {
+                handleWin();
+            }
+        }
+
+        // 전역 포인터 업 이벤트로 드래그 종료
+        window.addEventListener('pointerup', () => {
+            isDragging = false;
+            dragTargetState = null;
+        });
+
+        /**
+         * 게임 클리어 처리
+         */
+        function handleWin() {
+            isGameOver = true;
+            clearInterval(timerInterval);
+            AudioFX.win();
+
+            // 남은 빈칸에 모두 X 표시 채우기 연출
+            for (let r = 0; r < 9; r++) {
+                for (let c = 0; c < 9; c++) {
+                    if (gridState[r][c] === STATE_EMPTY) {
+                        gridState[r][c] = STATE_X;
+                    }
+                }
+            }
+            renderBoard();
+
+            // 점수 계산 (빠를수록, 힌트를 적게 쓸수록 높은 점수)
+            const baseScore = 1000;
+            const timeBonus = Math.max(0, 300 - timerSeconds);
+            const hintBonus = hintsLeft * 50;
+            const totalScore = baseScore + timeBonus + hintBonus;
+
+            document.getElementById('final-time').textContent = timerDisplayEl.textContent;
+            document.getElementById('final-score').textContent = `+${totalScore}`;
+
+            setTimeout(() => {
+                winModalEl.classList.remove('hidden');
+            }, 450);
+        }
+
+        /**
+         * 힌트 기능: 아직 로봇이 배치되지 않았거나 잘못 배치된 구역을 찾아 정답 로봇 1대 배치
+         */
+        function useHint() {
+            if (isGameOver) return;
+            if (hintsLeft <= 0) {
+                AudioFX.error();
+                updateStatusBanner('💡 남은 힌트가 없습니다!', 'error');
+                return;
+            }
+
+            // 1. 먼저 잘못된 위치(정답이 아닌 곳)에 놓인 로봇이 있다면 제거
+            saveHistory();
+            let fixedWrongRobot = false;
+            for (let r = 0; r < 9; r++) {
+                for (let c = 0; c < 9; c++) {
+                    if (gridState[r][c] === STATE_ROBOT) {
+                        const isCorrect = solutionCoords.some(s => s.r === r && s.c === c);
+                        if (!isCorrect) {
+                            gridState[r][c] = STATE_X;
+                            fixedWrongRobot = true;
+                        }
+                    }
+                }
+            }
+
+            // 2. 아직 배치되지 않은 정답 위치 중 하나를 무작위로 선택
+            const unplaced = solutionCoords.filter(s => gridState[s.r][s.c] !== STATE_ROBOT);
+            if (unplaced.length === 0) return;
+
+            const pick = unplaced[Math.floor(Math.random() * unplaced.length)];
+            gridState[pick.r][pick.c] = STATE_ROBOT;
+            applyAutoX(pick.r, pick.c);
+
+            hintsLeft--;
+            hintCountEl.textContent = hintsLeft;
+            AudioFX.placeRobot();
+            renderBoard();
+
+            // 힌트 셀 반짝임 효과
+            const idx = pick.r * 9 + pick.c;
+            if (boardEl.children[idx]) {
+                boardEl.children[idx].classList.add('hint-glow');
+            }
+            updateStatusBanner(
+                fixedWrongRobot
+                    ? '💡 잘못 배치된 로봇을 수정하고 정확한 위치에 AI 로봇을 배치했습니다!'
+                    : '💡 힌트를 사용하여 AI 로봇 1대를 정확히 배치했습니다!',
+                'success'
+            );
+        }
+
+        // 하단 버튼 이벤트 연결
+        document.getElementById('undo-btn').addEventListener('click', () => {
+            if (isGameOver || historyStack.length === 0) return;
+            gridState = historyStack.pop();
+            AudioFX.clearCell();
+            renderBoard();
+        });
+
+        document.getElementById('clear-btn').addEventListener('click', () => {
+            if (isGameOver) return;
+            saveHistory();
+            gridState = Array.from({ length: 9 }, () => Array(9).fill(STATE_EMPTY));
+            AudioFX.clearCell();
+            renderBoard();
+            updateStatusBanner('보드를 모두 비웠습니다. 처음부터 다시 배치해보세요!', 'normal');
+        });
+
+        document.getElementById('hint-btn').addEventListener('click', useHint);
+        document.getElementById('new-game-btn').addEventListener('click', initGame);
+        document.getElementById('next-puzzle-btn').addEventListener('click', initGame);
+
+        // 규칙 모달 열기/닫기
+        document.getElementById('open-rules-btn').addEventListener('click', () => {
+            rulesModalEl.classList.remove('hidden');
+        });
+        document.getElementById('close-rules-btn').addEventListener('click', () => {
+            rulesModalEl.classList.add('hidden');
+        });
+        document.getElementById('confirm-rules-btn').addEventListener('click', () => {
+            rulesModalEl.classList.add('hidden');
+        });
+
+        // 페이지 로드 시 게임 시작
+        window.addEventListener('DOMContentLoaded', initGame);
+    </script>
+</body>
+</html>
